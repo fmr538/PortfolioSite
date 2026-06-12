@@ -1,23 +1,30 @@
-import { Navbar } from "./components/Navbar";
-import { NewAboutSection } from "./components/NewAboutSection";
-import { InteractiveDemoSection } from "./components/InteractiveDemoSection";
-import { NewProjectsSection } from "./components/NewProjectsSection";
-import { NewContactSection } from "./components/NewContactSection";
-import { ParallaxBackground } from "./components/ParallaxBackground";
+import { Background3D } from "./components/three/Background3D";
+import { Nav } from "./components/Nav";
+import { Hero } from "./components/Hero";
+import { About } from "./components/About";
+import { Playground } from "./components/Playground";
+import { Projects } from "./components/Projects";
+import { Contact } from "./components/Contact";
 
 export default function App() {
+  // ?shot: skip entrance animations so headless screenshots capture content
+  const shotMode =
+    typeof window !== "undefined" && window.location.search.includes("shot");
+
   return (
-    <div className="min-h-screen bg-black" style={{ position: "relative" }}>
-    <ParallaxBackground intensity={0.7} imageUrl="/background.jpg" zIndex={0} />
-
-    <Navbar />
-
-    <main style={{ position: "relative", zIndex: 1 }}>
-    <NewAboutSection />
-    <InteractiveDemoSection />
-    <NewProjectsSection />
-    <NewContactSection />
-    </main>
+    <div className="relative min-h-screen bg-slate-950 text-white">
+      {shotMode && (
+        <style>{`main [style] { opacity: 1 !important; transform: none !important; }`}</style>
+      )}
+      <Background3D />
+      <Nav />
+      <main className="relative z-10">
+        <Hero />
+        <About />
+        <Playground />
+        <Projects />
+        <Contact />
+      </main>
     </div>
   );
 }
