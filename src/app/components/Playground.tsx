@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { Play, Pause, RotateCcw, Plus, Shuffle } from "lucide-react";
 
-type Tab = "nn" | "kmeans" | "regression";
+type Tab = "nn" | "kmeans" | "regression" | "velocity";
 
 const TABS: { id: Tab; label: string; blurb: string }[] = [
   {
@@ -23,6 +23,12 @@ const TABS: { id: Tab; label: string; blurb: string }[] = [
     blurb:
       "Drag the points and watch a polynomial least-squares fit update in real time. Crank the degree up to see overfitting happen.",
   },
+  {
+    id: "velocity",
+    label: "Velocity API",
+    blurb:
+      "This one talks to a live server: a Cloudflare Pages Function generates ground-truth velocity vectors, runs a model, and returns predictions. The chart plots true vs. predicted; the lines are the error vectors.",
+  },
 ];
 
 export function Playground() {
@@ -41,8 +47,9 @@ export function Playground() {
           <p className="font-mono text-cyan-400 text-sm mb-2"># 02</p>
           <h2 className="text-4xl md:text-5xl font-bold text-white mb-4">ML Playground</h2>
           <p className="text-slate-400 mb-10 max-w-2xl">
-            No libraries, no server — every algorithm below is implemented from
-            scratch in TypeScript and runs live in your browser.
+            No libraries — every algorithm below is implemented from scratch in
+            TypeScript. The first three run live in your browser; the last one
+            calls a real API running on the edge.
           </p>
         </motion.div>
 
@@ -67,6 +74,7 @@ export function Playground() {
           {tab === "nn" && <NeuralNetDemo />}
           {tab === "kmeans" && <KMeansDemo />}
           {tab === "regression" && <RegressionDemo />}
+          {tab === "velocity" && <VelocityDemo />}
         </div>
       </div>
     </section>
@@ -760,6 +768,149 @@ function RegressionDemo() {
             Drag points to move them, click empty space to add new ones. Pink
             lines show residuals.
           </p>
+        </>
+      }
+    />
+  );
+}
+
+/* ---------------------------------------------------------------- */
+/* 4. Velocity API demo (server-backed)                             */
+/* ---------------------------------------------------------------- */
+
+interface VelItem {
+  id: number;
+  vx_true: number;
+  vy_true: number;
+  vx_pred: number;
+  vy_pred: number;
+}
+
+interface VelResponse {
+  generated_at: string;
+  items: VelItem[];
+  metrics: { mae: number; rmse: number };
+}
+
+function VelocityDemo() {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [n, setN] = useState(60);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [data, setData] = useState<VelResponse | null>(null);
+
+  const load = useCallback(async (count: number) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/velocities?n=${count}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setData((await res.json()) as VelResponse);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "request failed");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load(60);
+  }, [load]);
+
+  const draw = useCallback(() => {
+    const ctx = canvasRef.current?.getContext("2d");
+    if (!ctx) return;
+    clearCanvas(ctx);
+
+    const lim = 2.3;
+    const mapX = (v: number) => ((v + lim) / (2 * lim)) * W;
+    const mapY = (v: number) => ((-v + lim) / (2 * lim)) * H;
+
+    // axes
+    ctx.strokeStyle = "rgba(148,163,184,0.25)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(mapX(-lim), mapY(0));
+    ctx.lineTo(mapX(lim), mapY(0));
+    ctx.moveTo(mapX(0), mapY(-lim));
+    ctx.lineTo(mapX(0), mapY(lim));
+    ctx.stroke();
+
+    if (!data) return;
+    for (const it of data.items) {
+      // error vector
+      ctx.strokeStyle = "rgba(244,114,182,0.5)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(mapX(it.vx_true), mapY(it.vy_true));
+      ctx.lineTo(mapX(it.vx_pred), mapY(it.vy_pred));
+      ctx.stroke();
+      // predicted (violet)
+      ctx.beginPath();
+      ctx.arc(mapX(it.vx_pred), mapY(it.vy_pred), 2.5, 0, 2 * Math.PI);
+      ctx.fillStyle = "#c084fc";
+      ctx.fill();
+      // true (cyan)
+      ctx.beginPath();
+      ctx.arc(mapX(it.vx_true), mapY(it.vy_true), 3, 0, 2 * Math.PI);
+      ctx.fillStyle = "#22d3ee";
+      ctx.fill();
+    }
+  }, [data]);
+
+  useEffect(() => {
+    draw();
+  }, [draw]);
+
+  return (
+    <DemoLayout
+      canvas={
+        <canvas ref={canvasRef} width={W} height={H} className="w-full rounded-lg" />
+      }
+      controls={
+        <>
+          <ControlGroup label={`Samples (n): ${n}`}>
+            <input
+              type="range"
+              min={10}
+              max={300}
+              step={10}
+              value={n}
+              onChange={(e) => setN(Number(e.target.value))}
+              className="w-full accent-cyan-400"
+            />
+          </ControlGroup>
+
+          <div className="flex gap-2">
+            <SmallButton onClick={() => load(n)}>
+              <Shuffle size={14} /> {loading ? "Loading…" : "Fetch"}
+            </SmallButton>
+          </div>
+
+          <div className="flex items-center gap-4 text-xs">
+            <span className="flex items-center gap-1.5 text-slate-300">
+              <span className="inline-block w-2.5 h-2.5 rounded-full bg-cyan-400" /> true
+            </span>
+            <span className="flex items-center gap-1.5 text-slate-300">
+              <span className="inline-block w-2.5 h-2.5 rounded-full bg-purple-400" /> predicted
+            </span>
+          </div>
+
+          {error ? (
+            <div className="font-mono text-xs text-rose-400">error: {error}</div>
+          ) : (
+            <div className="font-mono text-xs text-slate-400 space-y-1">
+              <div>
+                MAE: <span className="text-cyan-400">{data ? data.metrics.mae.toFixed(4) : "—"}</span>
+              </div>
+              <div>
+                RMSE: <span className="text-cyan-400">{data ? data.metrics.rmse.toFixed(4) : "—"}</span>
+              </div>
+              <div className="text-slate-500">
+                {data ? `${data.items.length} pts · live from /api/velocities` : ""}
+              </div>
+            </div>
+          )}
         </>
       }
     />
