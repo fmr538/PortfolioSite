@@ -1,0 +1,13 @@
+{
+  "routes": [
+    {
+      "routePath": "/api/velocities",
+      "mountPath": "/api",
+      "method": "GET",
+      "module": [
+        "api/velocities.js:onRequestGet"
+      ]
+    }
+  ],
+  "baseURL": "/"
+}

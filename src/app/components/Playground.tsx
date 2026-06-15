@@ -27,7 +27,7 @@ const TABS: { id: Tab; label: string; blurb: string }[] = [
     id: "velocity",
     label: "Velocity API",
     blurb:
-      "This one talks to a live server: a Cloudflare Pages Function generates ground-truth velocity vectors, runs a model, and returns predictions. The chart plots true vs. predicted; the lines are the error vectors.",
+      "This one talks to a live server. A Cloudflare Pages Function fits a real least-squares polynomial regression to noisy samples of a hidden velocity signal, then predicts on held-out test points. Watch the train/test gap: raise the degree or noise and the model overfits.",
   },
 ];
 
@@ -778,8 +778,14 @@ function RegressionDemo() {
 /* 4. Velocity API demo (server-backed)                             */
 /* ---------------------------------------------------------------- */
 
-interface VelItem {
-  id: number;
+interface TrainPt {
+  t: number;
+  vx: number;
+  vy: number;
+}
+
+interface TestPt {
+  t: number;
   vx_true: number;
   vy_true: number;
   vx_pred: number;
@@ -788,22 +794,26 @@ interface VelItem {
 
 interface VelResponse {
   generated_at: string;
-  items: VelItem[];
-  metrics: { mae: number; rmse: number };
+  params: { n: number; degree: number; noise: number };
+  train: TrainPt[];
+  test: TestPt[];
+  metrics: { train: { mae: number; rmse: number }; test: { mae: number; rmse: number } };
 }
 
 function VelocityDemo() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [n, setN] = useState(60);
+  const [n, setN] = useState(40);
+  const [degree, setDegree] = useState(3);
+  const [noise, setNoise] = useState(0.12);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<VelResponse | null>(null);
 
-  const load = useCallback(async (count: number) => {
+  const load = useCallback(async (nn: number, deg: number, ns: number) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/velocities?n=${count}`);
+      const res = await fetch(`/api/velocities?n=${nn}&degree=${deg}&noise=${ns}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setData((await res.json()) as VelResponse);
     } catch (e) {
@@ -814,7 +824,7 @@ function VelocityDemo() {
   }, []);
 
   useEffect(() => {
-    load(60);
+    load(40, 3, 0.12);
   }, [load]);
 
   const draw = useCallback(() => {
@@ -822,12 +832,12 @@ function VelocityDemo() {
     if (!ctx) return;
     clearCanvas(ctx);
 
-    const lim = 2.3;
+    const lim = 1.2;
     const mapX = (v: number) => ((v + lim) / (2 * lim)) * W;
     const mapY = (v: number) => ((-v + lim) / (2 * lim)) * H;
 
     // axes
-    ctx.strokeStyle = "rgba(148,163,184,0.25)";
+    ctx.strokeStyle = "rgba(148,163,184,0.2)";
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(mapX(-lim), mapY(0));
@@ -837,30 +847,43 @@ function VelocityDemo() {
     ctx.stroke();
 
     if (!data) return;
-    for (const it of data.items) {
-      // error vector
-      ctx.strokeStyle = "rgba(244,114,182,0.5)";
-      ctx.lineWidth = 1;
+
+    // noisy training observations (the model only sees these)
+    for (const p of data.train) {
       ctx.beginPath();
-      ctx.moveTo(mapX(it.vx_true), mapY(it.vy_true));
-      ctx.lineTo(mapX(it.vx_pred), mapY(it.vy_pred));
-      ctx.stroke();
-      // predicted (violet)
-      ctx.beginPath();
-      ctx.arc(mapX(it.vx_pred), mapY(it.vy_pred), 2.5, 0, 2 * Math.PI);
-      ctx.fillStyle = "#c084fc";
-      ctx.fill();
-      // true (cyan)
-      ctx.beginPath();
-      ctx.arc(mapX(it.vx_true), mapY(it.vy_true), 3, 0, 2 * Math.PI);
-      ctx.fillStyle = "#22d3ee";
+      ctx.arc(mapX(p.vx), mapY(p.vy), 2, 0, 2 * Math.PI);
+      ctx.fillStyle = "rgba(100,116,139,0.7)";
       ctx.fill();
     }
+
+    // true signal curve (cyan)
+    ctx.beginPath();
+    data.test.forEach((p, i) => {
+      const x = mapX(p.vx_true);
+      const y = mapY(p.vy_true);
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = "#22d3ee";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // model prediction curve (violet)
+    ctx.beginPath();
+    data.test.forEach((p, i) => {
+      const x = mapX(p.vx_pred);
+      const y = mapY(p.vy_pred);
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = "#c084fc";
+    ctx.lineWidth = 2;
+    ctx.stroke();
   }, [data]);
 
   useEffect(() => {
     draw();
   }, [draw]);
+
+  const gap = data ? data.metrics.test.rmse - data.metrics.train.rmse : 0;
 
   return (
     <DemoLayout
@@ -869,30 +892,56 @@ function VelocityDemo() {
       }
       controls={
         <>
-          <ControlGroup label={`Samples (n): ${n}`}>
+          <ControlGroup label={`Training samples: ${n}`}>
             <input
               type="range"
-              min={10}
-              max={300}
-              step={10}
+              min={8}
+              max={200}
+              step={1}
               value={n}
               onChange={(e) => setN(Number(e.target.value))}
               className="w-full accent-cyan-400"
             />
           </ControlGroup>
 
+          <ControlGroup label={`Polynomial degree: ${degree}`}>
+            <input
+              type="range"
+              min={1}
+              max={9}
+              value={degree}
+              onChange={(e) => setDegree(Number(e.target.value))}
+              className="w-full accent-cyan-400"
+            />
+          </ControlGroup>
+
+          <ControlGroup label={`Noise: ${noise.toFixed(2)}`}>
+            <input
+              type="range"
+              min={0}
+              max={0.5}
+              step={0.01}
+              value={noise}
+              onChange={(e) => setNoise(Number(e.target.value))}
+              className="w-full accent-cyan-400"
+            />
+          </ControlGroup>
+
           <div className="flex gap-2">
-            <SmallButton onClick={() => load(n)}>
-              <Shuffle size={14} /> {loading ? "Loading…" : "Fetch"}
+            <SmallButton onClick={() => load(n, degree, noise)}>
+              <Shuffle size={14} /> {loading ? "Fitting…" : "Fit model"}
             </SmallButton>
           </div>
 
-          <div className="flex items-center gap-4 text-xs">
-            <span className="flex items-center gap-1.5 text-slate-300">
-              <span className="inline-block w-2.5 h-2.5 rounded-full bg-cyan-400" /> true
+          <div className="flex flex-col gap-1 text-xs text-slate-300">
+            <span className="flex items-center gap-1.5">
+              <span className="inline-block w-2.5 h-2.5 rounded-full bg-cyan-400" /> true signal
             </span>
-            <span className="flex items-center gap-1.5 text-slate-300">
-              <span className="inline-block w-2.5 h-2.5 rounded-full bg-purple-400" /> predicted
+            <span className="flex items-center gap-1.5">
+              <span className="inline-block w-2.5 h-2.5 rounded-full bg-purple-400" /> model prediction
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="inline-block w-2.5 h-2.5 rounded-full bg-slate-500" /> noisy training data
             </span>
           </div>
 
@@ -901,14 +950,21 @@ function VelocityDemo() {
           ) : (
             <div className="font-mono text-xs text-slate-400 space-y-1">
               <div>
-                MAE: <span className="text-cyan-400">{data ? data.metrics.mae.toFixed(4) : "—"}</span>
+                train RMSE:{" "}
+                <span className="text-cyan-400">{data ? data.metrics.train.rmse.toFixed(4) : "—"}</span>
               </div>
               <div>
-                RMSE: <span className="text-cyan-400">{data ? data.metrics.rmse.toFixed(4) : "—"}</span>
+                test RMSE:{" "}
+                <span className="text-cyan-400">{data ? data.metrics.test.rmse.toFixed(4) : "—"}</span>
               </div>
-              <div className="text-slate-500">
-                {data ? `${data.items.length} pts · live from /api/velocities` : ""}
+              <div>
+                gap:{" "}
+                <span className={gap > 0.1 ? "text-rose-400" : "text-emerald-400"}>
+                  {data ? gap.toFixed(4) : "—"}
+                </span>
+                {gap > 0.1 ? " (overfitting)" : ""}
               </div>
+              <div className="text-slate-500">least-squares · live from /api/velocities</div>
             </div>
           )}
         </>
