@@ -1,7 +1,7 @@
 
   # Portfolio Website Design
 
-  This is a code bundle for Portfolio Website Design. The original project is available at https://www.figma.com/design/Ab1dGuOjUV0bEof4PJijtx/Portfolio-Website-Design.
+  My portfolio website
 
   ## Running the code
 
